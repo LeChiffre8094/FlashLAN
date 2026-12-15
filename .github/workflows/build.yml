@@ -2,7 +2,7 @@ name: Build unsigned FlashLAN iOS IPA
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   ios:
     runs-on: macos-15
@@ -19,7 +19,7 @@ jobs:
           echo "SIMULATOR_ID=$DEVICE_ID" >> "$GITHUB_ENV"
       - name: Run parser and file integrity tests
         run: |
-          xcodebuild -project FlashLAN.xcodeproj -scheme FlashLAN -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project FlashLAN.xcodeproj -scheme FlashLAN -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO test
       - name: Compile without signing
         run: |
           xcodebuild -project FlashLAN.xcodeproj -scheme FlashLAN -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
@@ -34,15 +34,16 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/FlashLAN.app Payload/
           zip -qry FlashLAN-v1.5.0-build8-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FlashLAN-v1.5.0-build8-unsigned-IPA
-          path: FlashLAN-v1.5.0-build8-unsigned.ipa
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: FlashLAN-test-results
-          path: TestResults.xcresult
-          if-no-files-found: ignore
-          retention-days: 14
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.5.0-build8"
+          IPA="FlashLAN-v1.5.0-build8-unsigned.ipa"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+          else
+            gh release create "$TAG" "$IPA" \
+              --title "FlashLAN v1.5.0 (Build 8)" \
+              --notes "FlashLAN v1.5.0 (Build 8) 未签名 iOS IPA，支持 Wi-Fi 网页互传与远端拉取双模式。"
+          fi
