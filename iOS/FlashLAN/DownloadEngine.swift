@@ -19,7 +19,7 @@ final class DownloadEngine: NSObject, ObservableObject, URLSessionDownloadDelega
     // OLED Zen Mode (Screen-off / Burn-in prevention mode)
     @Published var isZenModeActive: Bool = false {
         didSet {
-            UIApplication.shared.isIdleTimerDisabled = isZenModeActive
+            syncIdleTimer()
         }
     }
     
@@ -95,10 +95,37 @@ final class DownloadEngine: NSObject, ObservableObject, URLSessionDownloadDelega
         transferMonitor.resend()
     }
     
+    var documentsDirectoryURL: URL { documentURL }
+
+    func availableDiskBytes() -> Int64? { availableBytes() }
+
+    func syncIdleTimer() {
+        updateIdleTimer()
+    }
+
+    func registerWiFiUploadedFile(url: URL, size: Int64) {
+        let name = url.lastPathComponent
+        let record = DownloadRecord(
+            id: UUID().uuidString,
+            path: "wifi/" + name,
+            name: name,
+            url: "wifi://local/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name),
+            size: max(0, size),
+            bytes: max(0, size),
+            status: "completed",
+            localName: name,
+            directoryBookmark: nil,
+            error: nil
+        )
+        records.append(record)
+        persist()
+    }
+
     private func updateIdleTimer() {
         let isDownloading = records.contains { $0.status == "downloading" }
-        // Keep screen awake automatically whenever downloading is in progress, or in Zen Mode
-        UIApplication.shared.isIdleTimerDisabled = isZenModeActive || isDownloading
+        let isWiFiServing = WiFiTransferServer.shared.isRunning
+        // Keep screen awake automatically whenever downloading, Wi-Fi server is active, or in Zen Mode
+        UIApplication.shared.isIdleTimerDisabled = isZenModeActive || isDownloading || isWiFiServing
     }
     
     deinit {

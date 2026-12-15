@@ -310,4 +310,42 @@ final class FlashLANTests: XCTestCase {
             XCTAssertThrowsError(try FileDestination.move(root.appendingPathComponent("absent.tmp"), to: root, name: file.lastPathComponent))
         }
     }
+
+    func testWiFiHTTPParserParsesUploadHeadersAndBodyOffset() {
+        let raw = "POST /api/upload?token=1 HTTP/1.1\r\nHost: 192.168.1.5:8088\r\nContent-Length: 9876543210\r\nX-File-Name: %E4%B8%AD%E6%96%87%20%E8%A7%86%E9%A2%91.mkv\r\n\r\nBODY"
+        let parsed = WiFiHTTPParser.parseRequestHeader(Data(raw.utf8))
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.request.method, "POST")
+        XCTAssertEqual(parsed?.request.path, "/api/upload")
+        XCTAssertEqual(parsed?.request.queryItems["token"], "1")
+        XCTAssertEqual(parsed?.request.contentLength, 9_876_543_210)
+        XCTAssertEqual(parsed?.request.uploadFileName, "中文 视频.mkv")
+        let body = Data(raw.utf8).subdata(in: (parsed?.bodyStart ?? 0)..<raw.utf8.count)
+        XCTAssertEqual(String(data: body, encoding: .utf8), "BODY")
+    }
+
+    func testWiFiFilenameSanitizationStripsTraversalAndPreservesExtension() {
+        XCTAssertEqual(WiFiHTTPParser.sanitizeFilename("../../etc/passwd"), "passwd")
+        XCTAssertEqual(WiFiHTTPParser.sanitizeFilename("C:\\Videos\\demo.mp4"), "demo.mp4")
+        XCTAssertEqual(WiFiHTTPParser.sanitizeFilename("   "), "上传文件")
+        XCTAssertEqual(WiFiHTTPParser.sanitizeFilename(".."), "上传文件")
+        let longName = String(repeating: "a", count: 300) + ".mkv"
+        let sanitized = WiFiHTTPParser.sanitizeFilename(longName)
+        XCTAssertLessThanOrEqual(sanitized.utf8.count, 255)
+        XCTAssertTrue(sanitized.hasSuffix(".mkv"))
+    }
+
+    func testWiFiByteRangeParsing() {
+        let r1 = WiFiHTTPParser.parseByteRange("bytes=0-1023", fileSize: 5000)
+        XCTAssertEqual(r1?.start, 0)
+        XCTAssertEqual(r1?.end, 1023)
+        let r2 = WiFiHTTPParser.parseByteRange("bytes=4000-", fileSize: 5000)
+        XCTAssertEqual(r2?.start, 4000)
+        XCTAssertEqual(r2?.end, 4999)
+        let r3 = WiFiHTTPParser.parseByteRange("bytes=-500", fileSize: 5000)
+        XCTAssertEqual(r3?.start, 4500)
+        XCTAssertEqual(r3?.end, 4999)
+        XCTAssertNil(WiFiHTTPParser.parseByteRange("bytes=6000-7000", fileSize: 5000))
+        XCTAssertNil(WiFiHTTPParser.parseByteRange("items=0-10", fileSize: 5000))
+    }
 }

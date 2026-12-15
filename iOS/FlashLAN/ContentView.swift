@@ -1,18 +1,20 @@
 import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
+import CoreImage.CIFilterBuiltins
 
 struct ContentView: View {
     @StateObject private var engine = DownloadEngine.shared
+    @StateObject private var wifiServer = WiFiTransferServer.shared
     @StateObject private var servers = ServerStore()
     @State private var tab = 0
     
     var body: some View {
         ZStack {
             TabView(selection: $tab) {
-                FilesView(servers: servers, engine: engine, showServers: { tab = 2 })
+                WiFiTransferView(server: wifiServer, engine: engine, openCompleted: { tab = 1 })
                     .tabItem {
-                        Label("文件库", systemImage: "folder")
+                        Label("Wi-Fi 互传", systemImage: "wifi")
                     }
                     .tag(0)
                 
@@ -22,17 +24,23 @@ struct ContentView: View {
                     }
                     .tag(1)
                 
+                FilesView(servers: servers, engine: engine, showServers: { tab = 3 })
+                    .tabItem {
+                        Label("拉取", systemImage: "folder")
+                    }
+                    .tag(2)
+                
                 ServersView(store: servers)
                     .tabItem {
                         Label("主机", systemImage: "macbook.and.iphone")
                     }
-                    .tag(2)
+                    .tag(3)
             }
             .tint(Color(red: 0.00, green: 0.48, blue: 1.00))
             
             // OLED StandBy Zen Screen (Pure #000000, 0 burn-in risk, Apple Nightstand aesthetic)
             if engine.isZenModeActive {
-                ZenScreenView(engine: engine) {
+                ZenScreenView(engine: engine, wifiServer: wifiServer) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                         engine.isZenModeActive = false
                     }
@@ -48,10 +56,287 @@ struct ContentView: View {
     }
 }
 
+// MARK: - Wi-Fi Browser Transfer View (零电脑端软件 · 跨平台网页拖拽互传)
+
+struct WiFiTransferView: View {
+    @ObservedObject var server: WiFiTransferServer
+    @ObservedObject var engine: DownloadEngine
+    let openCompleted: () -> Void
+    
+    @State private var copied = false
+    
+    private var completedCount: Int {
+        engine.records.filter { $0.status == "completed" }.count
+    }
+    
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    heroCard
+                    
+                    if server.isRunning {
+                        if let name = server.activeUploadName {
+                            activeUploadCard(name: name)
+                        }
+                        
+                        zenShortcutCard
+                    }
+                    
+                    quickGuideCard
+                }
+                .padding()
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Wi-Fi 互传")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                            engine.isZenModeActive = true
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "moon.fill").font(.caption)
+                            Text("息屏挂机").font(.caption.weight(.medium))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel("进入防烧屏息屏挂机模式")
+                }
+            }
+            .alert("Wi-Fi 服务提示", isPresented: Binding(get: { server.lastError != nil }, set: { if !$0 { server.lastError = nil } })) {
+                Button("好") { server.lastError = nil }
+            } message: {
+                Text(server.lastError ?? "")
+            }
+        }
+    }
+    
+    private var heroCard: some View {
+        VStack(spacing: 18) {
+            HStack {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(server.isRunning ? Color.green : Color.gray.opacity(0.5))
+                        .frame(width: 8, height: 8)
+                    Text(server.statusMessage)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(server.isRunning ? .primary : .secondary)
+                }
+                Spacer()
+                if server.isRunning {
+                    Button {
+                        server.refreshAddress()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("刷新局域网地址")
+                }
+            }
+            
+            if server.isRunning && !server.serverURL.isEmpty {
+                VStack(spacing: 14) {
+                    Text("在电脑浏览器打开此网址")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    
+                    Text(server.serverURL)
+                        .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.blue)
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.center)
+                    
+                    if let qr = generateQRCode(from: server.serverURL) {
+                        Image(uiImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 148, height: 148)
+                            .padding(10)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    
+                    HStack(spacing: 10) {
+                        Button {
+                            UIPasteboard.general.string = server.serverURL
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                copied = false
+                            }
+                        } label: {
+                            Label(copied ? "已复制网址" : "复制网址", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        
+                        Button(role: .destructive) {
+                            server.stop()
+                        } label: {
+                            Label("停止服务", systemImage: "stop.circle")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "wifi.circle.fill")
+                        .font(.system(size: 52))
+                        .foregroundStyle(.blue.gradient)
+                    
+                    Text("无需电脑端软件，浏览器拖拽直传")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    
+                    Text("Mac、Windows、iPad 打开浏览器即可向手机发送 10GB+ 大文件，或将手机文件下载到电脑。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    
+                    Button {
+                        server.start()
+                    } label: {
+                        Label("开启 Wi-Fi 互传", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .padding(20)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    }
+    
+    private func activeUploadCard(name: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("正在高速接收", systemImage: "arrow.down.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
+                Spacer()
+                Text("\(Int(server.activeUploadProgress * 100))%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            
+            Text(!server.speedString.isEmpty ? server.speedString : "接收中…")
+                .font(.system(size: 32, weight: .light, design: .rounded))
+            
+            Text(name)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            
+            ProgressView(value: server.activeUploadProgress)
+                .tint(.blue)
+            
+            HStack {
+                Text("\(sizeString(server.activeUploadBytes)) / \(sizeString(server.activeUploadTotal))")
+                Spacer()
+                Text("本次已收 \(server.sessionUploadedCount) 项")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        .padding(18)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+    
+    private var zenShortcutCard: some View {
+        HStack(spacing: 14) {
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    engine.isZenModeActive = true
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.title3)
+                        .foregroundStyle(.indigo)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("开启纯黑息屏挂机")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("防 OLED 烧屏，保持网页传输不断连")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(14)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            
+            if completedCount > 0 {
+                Button(action: openCompleted) {
+                    VStack(spacing: 4) {
+                        Text("\(completedCount)")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.blue)
+                        Text("本地文件")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 74, height: 64)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+    
+    private var quickGuideCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("双模式使用提示")
+                .font(.subheadline.weight(.semibold))
+            
+            VStack(alignment: .leading, spacing: 6) {
+                Text("• Wi-Fi 互传（推荐）：无需安装电脑端软件，Mac / Windows 浏览器打开上方网址即可拖入文件或下载手机文件。")
+                Text("• 息屏挂机：传大文件时请勿按锁屏键，点击右上角【息屏挂机】即可纯黑省电满速传输。")
+                Text("• 远端拉取：如需真正锁屏后台挂机，可切换底部【拉取】标签连接电脑端共享工具或 NAS。")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+    
+    private func generateQRCode(from string: String) -> UIImage? {
+        let context = CIContext()
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let outputImage = filter.outputImage else { return nil }
+        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
 // MARK: - Apple StandBy Inspired Zen Screen (极简息屏挂机)
 
 struct ZenScreenView: View {
     @ObservedObject var engine: DownloadEngine
+    @ObservedObject var wifiServer: WiFiTransferServer
     let onDismiss: () -> Void
     
     @State private var offset: CGSize = .zero
@@ -68,6 +353,30 @@ struct ZenScreenView: View {
     private var completedCount: Int {
         engine.records.filter { $0.status == "completed" }.count
     }
+    private var isWiFiUploading: Bool {
+        wifiServer.activeUploadName != nil
+    }
+    private var displaySpeed: String {
+        if isWiFiUploading {
+            return !wifiServer.speedString.isEmpty ? wifiServer.speedString : "接收中"
+        }
+        if !engine.speedString.isEmpty {
+            return engine.speedString
+        }
+        if activeRecord != nil {
+            return "连接中"
+        }
+        return wifiServer.isRunning ? "等待拖入" : "就绪"
+    }
+    private var displayStatusLabel: String {
+        if isWiFiUploading { return "Wi-Fi 网页高速接收" }
+        if activeRecord != nil { return "局域网高速传输" }
+        if wifiServer.isRunning { return wifiServer.serverURL.isEmpty ? "Wi-Fi 服务运行中" : wifiServer.serverURL }
+        return "任务已就绪"
+    }
+    private var isActiveTransfer: Bool {
+        isWiFiUploading || activeRecord != nil
+    }
     
     var body: some View {
         ZStack {
@@ -83,22 +392,44 @@ struct ZenScreenView: View {
                 
                 // Minimalist Speed & Indicator
                 VStack(spacing: 6) {
-                    Text(!engine.speedString.isEmpty ? engine.speedString : (activeRecord != nil ? "连接中" : "就绪"))
+                    Text(displaySpeed)
                         .font(.system(size: 44, weight: .light, design: .rounded))
                         .foregroundStyle(.white.opacity(0.85))
                     
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(activeRecord != nil ? Color.green.opacity(0.8) : Color.gray.opacity(0.4))
+                            .fill(isActiveTransfer ? Color.green.opacity(0.8) : (wifiServer.isRunning ? Color.blue.opacity(0.75) : Color.gray.opacity(0.4)))
                             .frame(width: 5, height: 5)
-                        Text(activeRecord != nil ? "局域网高速传输" : "任务已就绪")
-                            .font(.system(size: 12, weight: .medium))
+                        Text(displayStatusLabel)
+                            .font(.system(size: 12, weight: .medium, design: wifiServer.isRunning && !isActiveTransfer ? .monospaced : .default))
                             .foregroundStyle(.white.opacity(0.4))
                     }
                 }
                 
-                // Clean Minimalist Progress Ring / Line
-                if let record = activeRecord {
+                // Clean Minimalist Progress Line (Wi-Fi Upload or Pull Download)
+                if let uploadName = wifiServer.activeUploadName {
+                    VStack(spacing: 10) {
+                        Text(uploadName)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                            .frame(maxWidth: 260)
+                        
+                        if wifiServer.activeUploadTotal > 0 {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.1))
+                                        .frame(height: 3)
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.65))
+                                        .frame(width: geo.size.width * CGFloat(wifiServer.activeUploadProgress), height: 3)
+                                }
+                            }
+                            .frame(width: 200, height: 3)
+                        }
+                    }
+                } else if let record = activeRecord {
                     VStack(spacing: 10) {
                         Text(record.name)
                             .font(.system(size: 13, weight: .regular))
@@ -124,7 +455,11 @@ struct ZenScreenView: View {
                 
                 // Queue Summary
                 HStack(spacing: 16) {
-                    Text("剩余 \(queuedCount) 项")
+                    if wifiServer.isRunning && activeRecord == nil {
+                        Text("本次已收 \(wifiServer.sessionUploadedCount) 项")
+                    } else {
+                        Text("剩余 \(queuedCount) 项")
+                    }
                     Text("·")
                     Text("已完成 \(completedCount) 项")
                 }
@@ -779,15 +1114,15 @@ struct ServersView: View {
                 }
                 
                 Section("关于 闪传") {
-                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")
-                    LabeledContent("构建", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1")
-                    LabeledContent("传输架构", value: "双核自适应 (前台Turbo 60MB/s + 锁屏保活)")
+                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.0")
+                    LabeledContent("构建", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "8")
+                    LabeledContent("传输架构", value: "双模式 (Wi-Fi 网页直传 + 远端锁屏拉取)")
                 }
                 
                 Section("使用说明") {
-                    Text("1. 在电脑端将 Start-FlashLAN.bat 放入待共享文件夹运行。")
-                    Text("2. 确保 iPhone 与电脑连接同一 Wi-Fi，输入电脑提示的 IP 与端口。")
-                    Text("3. 开启【息屏挂机】可在屏幕纯黑零功耗下以 55–60 MB/s 满速持续传输。")
+                    Text("1. 推荐直接使用底部【Wi-Fi 互传】，Mac / Windows 浏览器打开手机网址即可拖拽互传，无需电脑端软件。")
+                    Text("2. 如需锁屏后台批量拉取，可在电脑运行共享工具后在此添加主机，并在【拉取】页勾选下载。")
+                    Text("3. 开启【息屏挂机】可纯黑全遮盖状态栏、零亮度防烧屏并保持满速持续传输。")
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)

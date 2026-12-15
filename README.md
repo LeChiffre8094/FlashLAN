@@ -1,86 +1,67 @@
 # ⚡ 闪传 · FlashLAN (iOS)
 
 > **极速 · 纯净 · 息屏挂机的 iOS 原生局域网无损文件传输工具**  
-> 专为大文件局域网直传打造，解决 iOS 后台限速与长时间亮屏烧屏痛点。
+> 支持 **Wi-Fi 网页拖拽互传（免电脑端软件，Mac / Windows 通用）** 与 **远端锁屏拉取** 双模式，内置 OLED 纯黑防烧屏挂机模式与全格式浮窗播放器。
 
----
+## ✨ 核心特性（v1.5.0 Build 8）
 
-## ✨ 核心特色与架构升级
+1. **🌐 Wi-Fi 网页极速互传（新增 · 免电脑端软件）**
+   - **全平台零安装**：手机端一键开启原生 `Network.framework` HTTP 服务，在 Mac / Windows / iPad 浏览器打开显示的局域网地址或扫码即可使用。
+   - **流式零内存直写**：原始二进制流 256 KB 分块直接落盘写入，10GB+ 超大视频全程内存占用极低，自动处理重名编号且不覆盖原文件。
+   - **支持文件夹拖拽与双向互传**：网页端支持批量拖入文件或整个文件夹并自动逐个队列传输；同时支持在电脑浏览器直接下载手机本地文件（含断点续传 Range 支持）。
 
-1. **⚡ 双核自适应传输引擎 (Dual-Engine Transfer)**
-   - **前台 Turbo 极速模式**：采用原生高速会话，绕过 iOS 后台守护进程（`nsurlsessiond`）的功耗限流，局域网实测跑满 **55–60+ MB/s**。
-   - **锁屏平滑降级接管**：按电源键锁屏或切到后台时，通过 HTTP Range 断点无缝交接给系统后台会话（**25–30 MB/s** 保活续传），绝不中断任务。
-   - **亮屏自动回弹提速**：重新解锁进入 App 后，瞬间自动无缝切回 Turbo 极速会话，恢复 55–60 MB/s 满速。
+2. **🌙 OLED 防烧屏息屏挂机模式 (Zen Screen Mode)**
+   - **全黑零功耗**：纯黑背景（`#000000`）、自动调低屏幕亮度至 0、隐藏顶部状态栏时间与电量，30 秒微距漂移防止 OLED 烧屏。
+   - **双模式联动**：在 Wi-Fi 网页互传或远端拉取模式下均可一键开启，系统保持前台不断连、不休眠，实时显示传输速度、文件名与进度。
 
-2. **🌙 OLED 防烧屏极速挂机模式 (Zen Screen Mode)**
-   - **零烧屏风险**：全屏呈现纯黑（RGB: 0, 0, 0），OLED 屏幕物理断电熄灭像素点，屏幕功耗几乎为零，发热极小。
-   - **全程保持满速**：因为系统判定 App 处于前台活跃状态，网络协议栈全程不降速，整晚挂机传输大批量文件也能持续维持 **55–60 MB/s**。
-   - **防烧屏像素微漂移**：界面微光时钟与速率看板每隔 25 秒轻微随机位移，彻底杜绝同位置像素老化。轻触任意位置即可瞬时唤醒。
+3. **📥 远端拉取与锁屏后台续传（保留）**
+   - 保留完整的主机管理与远端目录浏览功能，可搭配电脑端共享工具（`LANTransferAssistant` / Caddy / NAS）实现锁屏界面后台自动顺序下载。
 
-3. **🚀 电脑端直连零拷贝 (Direct Zero-Copy)**
-   - 彻底移除了旧版中 Caddy 的本地套娃反向代理（`reverse_proxy`），直接调用高性能 `file_server`。
-   - 利用操作系统内核级零拷贝优化，消除了本机 TCP 回环与内存缓冲瓶颈。
-
-4. **📱 独立共存 (Standalone & Side-by-Side)**
-   - 独立的 Bundle Identifier：`com.flashlan.transfer`。
-   - 显示名称：“闪传 LAN”。
-   - 独立的本地数据库与沙盒存储，可与你的旧版 App **同时签名安装在同一台 iPhone 上**，无缝横向对比传输性能。
-
-5. **🎨 全新现代美学设计**
-   - 极光深空蓝紫主题，卡片化圆角设计与 SF Symbols 动效。
-   - 传输页面顶部常驻**实时传输速率动态仪表盘**（实时速率、动态脉冲、剩余文件一览）。
-   - 重新设计的专属 App 图标（暗夜深蓝底色 + 霓虹渐变流光闪电 + 局域网拓扑波形）。
-
----
+4. **🎬 全格式本地管理与浮窗预览**
+   - 支持 MKV / MP4 / MOV / AVI / TS / FLAC 等常见格式，内置 FFmpeg 硬解优先浮窗播放器，并支持一键「在其他应用中打开（APlayer / Infuse 等）」、重命名、移动、复制与批量清理。
 
 ## 🛠️ 快速上手
 
-### 1. 电脑端启动（Windows）
-1. 确保电脑已安装 `caddy.exe`（放在 `C:\Caddy\caddy.exe`、PATH 路径或脚本同级目录下均可）。
-2. 将 `windows/Start-FlashLAN.bat` 复制到你要共享的文件夹（如 `D:\Movies`）。
-3. 双击 `Start-FlashLAN.bat`，窗口会显示绿色 IP 地址与端口（如 `http://192.168.1.100:8080`）。
+### 方式一：Wi-Fi 网页互传（推荐，Mac / Windows 通用）
+1. 确保 iPhone 与电脑连接同一 Wi-Fi。
+2. 打开【闪传 LAN】，在底部【Wi-Fi 互传】页点击 **开启 Wi-Fi 互传**。
+3. 在电脑浏览器输入手机显示的网址（如 `http://192.168.1.105:8088`），直接拖入文件或文件夹即可开始传输。
+4. 传大批量文件时，点击手机右上角【息屏挂机】进入纯黑防烧屏模式，轻触屏幕任意处即可唤醒。
 
-### 2. 手机端连接与极速传输
-1. 确保 iPhone 与电脑连接同一 Wi-Fi 网段。
-2. 打开【闪传 LAN】，进入【电脑端】添加电脑 IP 与端口。
-3. 在【文件库】中勾选需要下载的文件，点击【开始极速传输】。
-4. 在传输页面点击右上角【挂机】，手机即进入 OLED 防烧屏纯黑模式，享受全程 55–60 MB/s 满速下载。
-
----
+### 方式二：远端主机拉取（支持锁屏后台队列）
+1. 在电脑端运行共享工具（如 `LANTransferAssistant` 或 `windows/Start-FlashLAN.bat`）。
+2. 在 App 底部【主机】页添加电脑 IP 与端口，切换至【拉取】页勾选文件加入传输队列。
 
 ## 📦 项目构建 (GitHub Actions)
 
-本项目已配置完全独立的 GitHub Actions 工作流（`.github/workflows/build.yml`）：
-- **触发方式**：手动触发（`workflow_dispatch`），避免每次代码提交浪费 CI 时长。
-- **构建产物**：自动执行 28 项针对性单元测试，并打包生成未签名的 `FlashLAN-v1.0.0-build1-unsigned.ipa`。
-- **安装方式**：下载 Actions 生成的未签名 IPA，使用个人免费证书（如 TrollStore、AltStore、Sideloadly 或爱思助手）签名安装即可。
-
----
+本项目配置了独立的 GitHub Actions 工作流（`.github/workflows/build.yml`）：
+- **触发方式**：手动触发（`workflow_dispatch`）。
+- **构建产物**：自动运行 31 项单元测试并生成未签名安装包 `FlashLAN-v1.5.0-build8-unsigned.ipa`。
+- **安装方式**：下载未签名 IPA，使用个人签名工具（TrollStore / AltStore / Sideloadly / 爱思助手等）安装。
 
 ## 📂 目录结构
 
 ```text
 FlashLAN/
-├── .github/workflows/build.yml     # GitHub Actions 自动化构建与测试工作流
-├── project.yml                     # XcodeGen 规范配置文件
-├── FlashLAN.xcodeproj/             # 预生成的 Xcode 工程文件
+├── .github/workflows/build.yml     # GitHub Actions 自动化测试与 IPA 构建
+├── project.yml                     # XcodeGen 工程规范（v1.5.0 Build 8）
+├── FlashLAN.xcodeproj/             # Xcode 工程文件
 ├── windows/
-│   └── Start-FlashLAN.bat          # 电脑端高性能直连共享脚本
+│   └── Start-FlashLAN.bat          # Windows 可选直连共享脚本
 ├── iOS/FlashLAN/
-│   ├── FlashLANApp.swift           # App 入口与后台会话事件桥接
-│   ├── ContentView.swift           # 现代 UI：仪表盘、文件列表、OLED 挂机视图
-│   ├── DownloadEngine.swift        # 双核自适应传输引擎 (Turbo + Background)
-│   ├── DirectoryBrowser.swift      # Caddy 原生 JSON / HTML 解析器
-│   ├── FloatingVideoPlayer.swift   # App 内视频浮窗预览模块
-│   ├── Models.swift                # 数据结构、分类颜色、服务器配置
+│   ├── FlashLANApp.swift           # App 入口与后台会话桥接
+│   ├── WiFiTransferServer.swift    # 原生 NWListener 流式 Wi-Fi 网页互传服务端与 Web UI
+│   ├── ContentView.swift           # 双模式 UI：Wi-Fi 互传、传输、拉取、主机与息屏挂机
+│   ├── DownloadEngine.swift        # 后台拉取引擎、本地文件操作与防休眠控制
+│   ├── DirectoryBrowser.swift      # 远端目录 JSON / HTML 解析器
+│   ├── FloatingVideoPlayer.swift   # App 内全格式视频浮窗播放器
+│   ├── Models.swift                # 数据模型、分类图标与主机配置
 │   ├── Info.plist                  # 权限声明与应用元数据
-│   └── Assets.xcassets/            # 专属 App 图标集与 AccentColor
+│   └── Assets.xcassets/            # App 图标集与主题色
 ├── Tests/
-│   └── FlashLANTests.swift         # 针对性单元测试套件 (28 项)
+│   └── FlashLANTests.swift         # 单元测试套件（31 项）
 └── README.md                       # 项目说明文档
 ```
 
----
-
 ## 📄 许可证
-本项目基础架构基于 GPL-3.0 协议开源，内含第三方多媒体组件（KSPlayer、FFmpegKit、SwiftSoup）均保留原许可协议。
+本项目基于 GPL-3.0 协议开源，第三方多媒体组件（KSPlayer、FFmpegKit、SwiftSoup）保留原许可协议。

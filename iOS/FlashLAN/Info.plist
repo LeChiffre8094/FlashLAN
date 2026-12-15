@@ -15,6 +15,6 @@
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 <key>UIFileSharingEnabled</key><true/>
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-<key>NSLocalNetworkUsageDescription</key><string>连接电脑端极速文件服务以浏览与高速下载文件</string>
+<key>NSLocalNetworkUsageDescription</key><string>用于开启局域网 Wi-Fi 网页互传服务及连接电脑端共享主机高速传输文件</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>
