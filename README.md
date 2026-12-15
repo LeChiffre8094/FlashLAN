@@ -36,8 +36,8 @@
 
 本项目配置了独立的 GitHub Actions 工作流（`.github/workflows/build.yml`）：
 - **触发方式**：手动触发（`workflow_dispatch`）。
-- **构建产物**：自动运行 31 项单元测试并生成未签名安装包 `FlashLAN-v1.5.0-build8-unsigned.ipa`。
-- **安装方式**：下载未签名 IPA，使用个人签名工具（TrollStore / AltStore / Sideloadly / 爱思助手等）安装。
+- **构建产物**：自动运行 31 项单元测试后，直接发布到仓库 **Releases** 页面（不生成占用额度的 Actions Artifact），附件为 `FlashLAN-v1.5.0-build8-unsigned.ipa`。
+- **安装方式**：在仓库右侧 Releases 下载未签名 IPA，使用个人签名工具（TrollStore / AltStore / Sideloadly / 爱思助手等）安装。
 
 ## 📂 目录结构
 
