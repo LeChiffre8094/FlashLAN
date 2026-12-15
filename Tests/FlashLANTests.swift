@@ -348,4 +348,14 @@ final class FlashLANTests: XCTestCase {
         XCTAssertNil(WiFiHTTPParser.parseByteRange("bytes=6000-7000", fileSize: 5000))
         XCTAssertNil(WiFiHTTPParser.parseByteRange("items=0-10", fileSize: 5000))
     }
+
+    func testWiFiQueuePayloadParsing() {
+        let json = #"{"items":[{"id":"q1","name":"../folder/a.mp4","size":1024,"status":"queued"},{"id":"q2","name":"b.mkv","size":2048,"status":"done"}]}"#
+        let items = WiFiHTTPParser.parseQueuePayload(Data(json.utf8))
+        XCTAssertEqual(items?.count, 2)
+        XCTAssertEqual(items?[0].name, "a.mp4")
+        XCTAssertEqual(items?[0].size, 1024)
+        XCTAssertEqual(items?[1].status, "done")
+        XCTAssertNil(WiFiHTTPParser.parseQueuePayload(Data("invalid".utf8)))
+    }
 }

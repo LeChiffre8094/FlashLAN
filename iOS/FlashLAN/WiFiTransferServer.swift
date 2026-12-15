@@ -5,6 +5,13 @@ import Darwin
 
 // MARK: - HTTP Request Parser & Utilities (Testable)
 
+struct WiFiQueuedItem: Identifiable, Equatable, Codable {
+    let id: String
+    let name: String
+    let size: Int64
+    var status: String
+}
+
 struct WiFiHTTPRequest: Equatable {
     let method: String
     let path: String
@@ -16,6 +23,11 @@ struct WiFiHTTPRequest: Equatable {
             return 0
         }
         return value
+    }
+
+    var queueItemID: String? {
+        guard let raw = headers["x-queue-id"], !raw.isEmpty else { return nil }
+        return raw
     }
 
     var uploadFileName: String {
@@ -127,6 +139,21 @@ enum WiFiHTTPParser {
         return (start, min(end, fileSize - 1))
     }
 
+    static func parseQueuePayload(_ data: Data) -> [WiFiQueuedItem]? {
+        struct Payload: Decodable {
+            let items: [WiFiQueuedItem]
+        }
+        guard let decoded = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        return decoded.items.map {
+            WiFiQueuedItem(
+                id: $0.id,
+                name: sanitizeFilename($0.name),
+                size: max(0, $0.size),
+                status: $0.status
+            )
+        }
+    }
+
     static func mimeType(for filename: String) -> String {
         let ext = (filename as NSString).pathExtension.lowercased()
         switch ext {
@@ -203,7 +230,23 @@ final class WiFiTransferServer: ObservableObject {
     @Published private(set) var currentSpeedBytes: Int64 = 0
     @Published private(set) var speedString: String = ""
     @Published private(set) var sessionUploadedCount: Int = 0
+    @Published private(set) var queueItems: [WiFiQueuedItem] = []
     @Published var lastError: String? = nil
+
+    var pendingQueueCount: Int {
+        queueItems.filter { $0.status == "queued" || $0.status == "uploading" }.count
+    }
+
+    var completedQueueCount: Int {
+        queueItems.filter { $0.status == "done" }.count
+    }
+
+    var totalQueueBytes: Int64 {
+        queueItems.reduce(Int64(0)) { acc, item in
+            let r = acc.addingReportingOverflow(max(0, item.size))
+            return r.overflow ? Int64.max : r.partialValue
+        }
+    }
 
     var activeUploadProgress: Double {
         guard activeUploadTotal > 0 else { return 0 }
@@ -257,6 +300,7 @@ final class WiFiTransferServer: ObservableObject {
                 self.activeUploadTotal = 0
                 self.currentSpeedBytes = 0
                 self.speedString = ""
+                self.queueItems = []
                 DownloadEngine.shared.syncIdleTimer()
             }
         }
@@ -361,8 +405,26 @@ final class WiFiTransferServer: ObservableObject {
         activeConnections.removeValue(forKey: ObjectIdentifier(client))
     }
 
-    fileprivate func reportUploadStarted(name: String, totalBytes: Int64) {
+    fileprivate func updateQueue(_ items: [WiFiQueuedItem]) {
         DispatchQueue.main.async {
+            self.queueItems = items
+        }
+    }
+
+    fileprivate func updateQueueItemStatus(id: String?, status: String) {
+        guard let id else { return }
+        DispatchQueue.main.async {
+            if let idx = self.queueItems.firstIndex(where: { $0.id == id }) {
+                self.queueItems[idx].status = status
+            }
+        }
+    }
+
+    fileprivate func reportUploadStarted(name: String, totalBytes: Int64, queueID: String?) {
+        DispatchQueue.main.async {
+            if let queueID, let idx = self.queueItems.firstIndex(where: { $0.id == queueID }) {
+                self.queueItems[idx].status = "uploading"
+            }
             self.activeUploadName = name
             self.activeUploadBytes = 0
             self.activeUploadTotal = totalBytes
@@ -393,8 +455,11 @@ final class WiFiTransferServer: ObservableObject {
         }
     }
 
-    fileprivate func reportUploadFinished(savedURL: URL?, size: Int64) {
+    fileprivate func reportUploadFinished(savedURL: URL?, size: Int64, queueID: String?) {
         DispatchQueue.main.async {
+            if let queueID, let idx = self.queueItems.firstIndex(where: { $0.id == queueID }) {
+                self.queueItems[idx].status = savedURL != nil ? "done" : "err"
+            }
             if let savedURL {
                 self.sessionUploadedCount += 1
                 DownloadEngine.shared.registerWiFiUploadedFile(url: savedURL, size: size)
@@ -459,6 +524,7 @@ private final class WiFiClientConnection {
     private let streamChunkSize = 262_144 // 256 KB per read/write for high LAN throughput
 
     private var isUploading = false
+    private var uploadQueueID: String? = nil
     private var uploadName: String = ""
     private var uploadTempURL: URL?
     private var uploadHandle: FileHandle?
@@ -505,7 +571,7 @@ private final class WiFiClientConnection {
         }
         if isUploading && notifyAbort {
             isUploading = false
-            server?.reportUploadFinished(savedURL: nil, size: 0)
+            server?.reportUploadFinished(savedURL: nil, size: 0, queueID: uploadQueueID)
         }
         server?.removeConnection(self)
     }
@@ -565,12 +631,56 @@ private final class WiFiClientConnection {
         case ("GET", "/api/download"):
             handleDownload(request: request)
 
+        case ("POST", "/api/queue"):
+            handleQueueSync(request: request, initialBody: initialBody)
+
         case ("POST", "/api/upload"), ("PUT", "/api/upload"):
             handleUpload(request: request, initialBody: initialBody)
 
         default:
             sendText(status: "404 Not Found", body: "Not Found")
         }
+    }
+
+    private func handleQueueSync(request: WiFiHTTPRequest, initialBody: Data) {
+        let expected = Int(min(request.contentLength, 2_097_152))
+        var body = initialBody
+        if expected <= 0 {
+            sendJSON(status: "400 Bad Request", object: ["ok": false])
+            return
+        }
+        if body.count >= expected {
+            let slice = body.prefix(expected)
+            if let items = WiFiHTTPParser.parseQueuePayload(slice) {
+                server?.updateQueue(items)
+                sendJSON(status: "200 OK", object: ["ok": true, "count": items.count])
+            } else {
+                sendJSON(status: "400 Bad Request", object: ["ok": false])
+            }
+            return
+        }
+        func readMore() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+                guard let self, !self.finished else { return }
+                if let data, !data.isEmpty { body.append(data) }
+                if body.count >= expected {
+                    let slice = body.prefix(expected)
+                    if let items = WiFiHTTPParser.parseQueuePayload(slice) {
+                        self.server?.updateQueue(items)
+                        self.sendJSON(status: "200 OK", object: ["ok": true, "count": items.count])
+                    } else {
+                        self.sendJSON(status: "400 Bad Request", object: ["ok": false])
+                    }
+                    return
+                }
+                if isComplete || error != nil {
+                    self.cancel()
+                    return
+                }
+                readMore()
+            }
+        }
+        readMore()
     }
 
     // MARK: Streaming Upload (Constant ~256 KB RAM even for 10GB+ files)
@@ -595,13 +705,14 @@ private final class WiFiClientConnection {
         }
 
         self.isUploading = true
+        self.uploadQueueID = request.queueItemID
         self.uploadName = safeName
         self.uploadTempURL = tempURL
         self.uploadHandle = handle
         self.uploadExpectedBytes = contentLength
         self.uploadReceivedBytes = 0
 
-        server?.reportUploadStarted(name: safeName, totalBytes: contentLength)
+        server?.reportUploadStarted(name: safeName, totalBytes: contentLength, queueID: request.queueItemID)
 
         if !initialBody.isEmpty {
             if !writeUploadChunk(initialBody) { return }
@@ -670,7 +781,7 @@ private final class WiFiClientConnection {
             uploadTempURL = nil
             isUploading = false
             let finalSize = uploadReceivedBytes
-            server?.reportUploadFinished(savedURL: savedURL, size: finalSize)
+            server?.reportUploadFinished(savedURL: savedURL, size: finalSize, queueID: uploadQueueID)
             sendJSON(status: "200 OK", object: [
                 "ok": true,
                 "savedName": savedURL.lastPathComponent,
@@ -806,7 +917,7 @@ private final class WiFiClientConnection {
             "Content-Length: \(body.count)",
             "Access-Control-Allow-Origin: *",
             "Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type, X-File-Name",
+            "Access-Control-Allow-Headers: Content-Type, X-File-Name, X-Queue-Id",
             "Cache-Control: no-store",
             "Connection: close",
             "",
@@ -1143,6 +1254,24 @@ async function refreshStatus() {
   }
 }
 
+async function syncQueueToPhone() {
+  try {
+    const payload = {
+      items: queue.map(x => ({
+        id: x.id,
+        name: x.file.name,
+        size: x.file.size || 0,
+        status: x.status
+      }))
+    };
+    await fetch('/api/queue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (_) {}
+}
+
 async function loadPhoneFiles() {
   const listEl = document.getElementById('fileList');
   const sumEl = document.getElementById('filesSummary');
@@ -1173,11 +1302,23 @@ function esc(s) {
 }
 
 function enqueueFiles(fileList) {
-  for (const f of fileList) {
+  const arr = Array.from(fileList || []);
+  let added = 0;
+  for (const f of arr) {
     if (!f || f.size === 0) continue;
-    queue.push({ id: Math.random().toString(36).slice(2), file: f, status: 'queued', loaded: 0, pct: 0, msg: '排队中' });
+    queue.push({
+      id: Math.random().toString(36).slice(2) + Date.now().toString(36),
+      file: f,
+      status: 'queued',
+      loaded: 0,
+      pct: 0,
+      msg: '排队中'
+    });
+    added++;
   }
+  if (!added) return;
   renderQueue();
+  syncQueueToPhone();
   processNext();
 }
 
@@ -1188,6 +1329,19 @@ function clearFinished() {
     }
   }
   renderQueue();
+  syncQueueToPhone();
+}
+
+function retryItem(id) {
+  const item = queue.find(x => x.id === id);
+  if (!item) return;
+  item.status = 'queued';
+  item.loaded = 0;
+  item.pct = 0;
+  item.msg = '等待重试';
+  renderQueue();
+  syncQueueToPhone();
+  processNext();
 }
 
 function cancelItem(id) {
@@ -1201,6 +1355,7 @@ function cancelItem(id) {
     item.status = 'cancelled';
     item.msg = '已取消';
     renderQueue();
+    syncQueueToPhone();
   }
 }
 
@@ -1215,12 +1370,18 @@ function renderQueue() {
   card.classList.remove('hidden');
   const done = queue.filter(x => x.status === 'done').length;
   const active = queue.filter(x => x.status === 'uploading' || x.status === 'queued').length;
-  sum.textContent = active > 0 ? ('待传 ' + active + ' 项 · 已完成 ' + done + ' 项') : ('全部完成 · 共 ' + done + ' 项');
-  list.innerHTML = queue.map(x => {
+  const totalBytes = queue.reduce((a, b) => a + (b.file.size || 0), 0);
+  sum.textContent = (active > 0
+    ? ('共 ' + queue.length + ' 项（' + fmtSize(totalBytes) + '）· 待传 ' + active + ' 项 · 已完成 ' + done + ' 项')
+    : ('全部完成 · 共 ' + queue.length + ' 项（' + fmtSize(totalBytes) + '）'));
+
+  list.innerHTML = queue.map((x, idx) => {
     const canCancel = x.status === 'uploading' || x.status === 'queued';
+    const canRetry = x.status === 'err' || x.status === 'cancelled';
     return '<div class="item ' + x.status + '">' +
-      '<div class="item-top"><div class="item-name">' + esc(x.file.name) + '</div>' +
+      '<div class="item-top"><div class="item-name">#' + (idx + 1) + ' ' + esc(x.file.name) + '</div>' +
       (canCancel ? '<button class="btn danger" onclick="cancelItem(\'' + x.id + '\')">取消</button>' : '') +
+      (canRetry ? '<button class="btn secondary" style="padding:5px 10px;font-size:12px;" onclick="retryItem(\'' + x.id + '\')">重试</button>' : '') +
       '</div>' +
       '<div class="bar"><i style="width:' + x.pct + '%"></i></div>' +
       '<div class="item-sub"><span>' + esc(x.msg) + '</span><span>' + fmtSize(x.loaded) + ' / ' + fmtSize(x.file.size) + '</span></div>' +
@@ -1248,6 +1409,7 @@ function processNext() {
 
   xhr.open('POST', '/api/upload', true);
   xhr.setRequestHeader('X-File-Name', encodeURIComponent(next.file.name));
+  xhr.setRequestHeader('X-Queue-Id', next.id);
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 
   xhr.upload.onprogress = (e) => {
@@ -1283,6 +1445,7 @@ function processNext() {
       next.msg = '失败：' + errMsg;
     }
     renderQueue();
+    syncQueueToPhone();
     processNext();
   };
 
@@ -1292,6 +1455,7 @@ function processNext() {
     next.status = 'err';
     next.msg = '连接中断，请确保手机亮屏或处于息屏挂机状态';
     renderQueue();
+    syncQueueToPhone();
     processNext();
   };
 
@@ -1301,20 +1465,35 @@ function processNext() {
     next.status = 'cancelled';
     next.msg = '已取消';
     renderQueue();
+    syncQueueToPhone();
     processNext();
   };
 
   xhr.send(next.file);
 }
 
-// Drag & Drop (Files + Folders)
+// Drag & Drop (Synchronous entry extraction before any await so multi-file drops never lose files)
 const dz = document.getElementById('dropzone');
 ['dragenter','dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('over'); }));
 ['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
 dz.addEventListener('drop', async e => {
-  const items = e.dataTransfer && e.dataTransfer.items;
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  const items = dt.items;
   if (items && items.length && items[0].webkitGetAsEntry) {
-    const collected = [];
+    const entries = [];
+    const fallbackFiles = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+      else {
+        const f = item.getAsFile();
+        if (f) fallbackFiles.push(f);
+      }
+    }
+    const collected = [...fallbackFiles];
     async function walk(entry) {
       if (entry.isFile) {
         await new Promise(res => entry.file(f => { collected.push(f); res(); }, () => res()));
@@ -1327,13 +1506,12 @@ dz.addEventListener('drop', async e => {
         }
       }
     }
-    for (const item of items) {
-      const entry = item.webkitGetAsEntry();
-      if (entry) await walk(entry);
+    for (const entry of entries) {
+      await walk(entry);
     }
     enqueueFiles(collected);
-  } else if (e.dataTransfer && e.dataTransfer.files) {
-    enqueueFiles(e.dataTransfer.files);
+  } else if (dt.files && dt.files.length) {
+    enqueueFiles(Array.from(dt.files));
   }
 });
 

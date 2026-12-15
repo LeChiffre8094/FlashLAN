@@ -81,6 +81,10 @@ struct WiFiTransferView: View {
                         }
                         
                         zenShortcutCard
+                        
+                        if !server.queueItems.isEmpty {
+                            queueListCard
+                        }
                     }
                     
                     quickGuideCard
@@ -302,6 +306,80 @@ struct WiFiTransferView: View {
         }
     }
     
+    private var queueListCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("网页传输清单 (\(server.queueItems.count))")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("总计 \(sizeString(server.totalQueueBytes))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            
+            VStack(spacing: 8) {
+                ForEach(Array(server.queueItems.enumerated()), id: \.element.id) { index, item in
+                    HStack(spacing: 10) {
+                        Text("#\(index + 1)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, alignment: .leading)
+                        
+                        Image(systemName: queueStatusIcon(item.status))
+                            .font(.subheadline)
+                            .foregroundStyle(queueStatusColor(item.status))
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Text("\(queueStatusText(item.status)) · \(sizeString(item.size))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                    if index < server.queueItems.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+    
+    private func queueStatusIcon(_ status: String) -> String {
+        switch status {
+        case "uploading": return "arrow.down.circle.fill"
+        case "done": return "checkmark.circle.fill"
+        case "err": return "exclamationmark.circle.fill"
+        case "cancelled": return "xmark.circle.fill"
+        default: return "clock"
+        }
+    }
+    
+    private func queueStatusColor(_ status: String) -> Color {
+        switch status {
+        case "uploading": return .blue
+        case "done": return .green
+        case "err": return .red
+        case "cancelled": return .orange
+        default: return .secondary
+        }
+    }
+    
+    private func queueStatusText(_ status: String) -> String {
+        switch status {
+        case "uploading": return "正在接收"
+        case "done": return "已保存"
+        case "err": return "失败"
+        case "cancelled": return "已取消"
+        default: return "排队中"
+        }
+    }
+    
     private var quickGuideCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("双模式使用提示")
@@ -456,7 +534,11 @@ struct ZenScreenView: View {
                 // Queue Summary
                 HStack(spacing: 16) {
                     if wifiServer.isRunning && activeRecord == nil {
-                        Text("本次已收 \(wifiServer.sessionUploadedCount) 项")
+                        if !wifiServer.queueItems.isEmpty {
+                            Text("剩余 \(wifiServer.pendingQueueCount) 项")
+                        } else {
+                            Text("本次已收 \(wifiServer.sessionUploadedCount) 项")
+                        }
                     } else {
                         Text("剩余 \(queuedCount) 项")
                     }
