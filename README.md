@@ -3,7 +3,7 @@
 > **极速 · 纯净 · 息屏挂机的 iOS 原生局域网无损文件传输工具**  
 > 支持 **Wi-Fi 网页拖拽互传（免电脑端软件，Mac / Windows 通用）** 与 **远端锁屏拉取** 双模式，内置 OLED 纯黑防烧屏挂机模式与全格式浮窗播放器。
 
-## ✨ 核心特性（v1.5.1 Build 9）
+## ✨ 核心特性（v1.5.2 Build 10）
 
 1. **🌐 Wi-Fi 网页极速互传（新增 · 免电脑端软件）**
    - **全平台零安装**：手机端一键开启原生 `Network.framework` HTTP 服务，在 Mac / Windows / iPad 浏览器打开显示的局域网地址或扫码即可使用。
@@ -25,7 +25,7 @@
 ### 方式一：Wi-Fi 网页互传（推荐，Mac / Windows 通用）
 1. 确保 iPhone 与电脑连接同一 Wi-Fi。
 2. 打开【闪传 LAN】，在底部【Wi-Fi 互传】页点击 **开启 Wi-Fi 互传**。
-3. 在电脑浏览器输入手机显示的网址（如 `http://192.168.1.105:8088`），直接拖入文件或文件夹即可开始传输。
+3. 在电脑浏览器输入手机显示的网址（如 `http://192.168.1.105`），直接拖入文件或文件夹即可开始传输。
 4. 传大批量文件时，点击手机右上角【息屏挂机】进入纯黑防烧屏模式，轻触屏幕任意处即可唤醒。
 
 ### 方式二：远端主机拉取（支持锁屏后台队列）
@@ -36,7 +36,7 @@
 
 本项目配置了独立的 GitHub Actions 工作流（`.github/workflows/build.yml`）：
 - **触发方式**：手动触发（`workflow_dispatch`）。
-- **构建产物**：自动运行 32 项单元测试后，直接发布到仓库 **Releases** 页面（不生成占用额度的 Actions Artifact），附件为 `FlashLAN-v1.5.1-build9-unsigned.ipa`。
+- **构建产物**：自动运行 33 项单元测试后，直接发布到仓库 **Releases** 页面（不生成占用额度的 Actions Artifact），附件为 `FlashLAN-v1.5.2-build10-unsigned.ipa`。
 - **安装方式**：在仓库右侧 Releases 下载未签名 IPA，使用个人签名工具（TrollStore / AltStore / Sideloadly / 爱思助手等）安装。
 
 ## 📂 目录结构
@@ -44,7 +44,7 @@
 ```text
 FlashLAN/
 ├── .github/workflows/build.yml     # GitHub Actions 自动化测试与 IPA 构建
-├── project.yml                     # XcodeGen 工程规范（v1.5.1 Build 9）
+├── project.yml                     # XcodeGen 工程规范（v1.5.2 Build 10）
 ├── FlashLAN.xcodeproj/             # Xcode 工程文件
 ├── windows/
 │   └── Start-FlashLAN.bat          # Windows 可选直连共享脚本
@@ -59,7 +59,7 @@ FlashLAN/
 │   ├── Info.plist                  # 权限声明与应用元数据
 │   └── Assets.xcassets/            # App 图标集与主题色
 ├── Tests/
-│   └── FlashLANTests.swift         # 单元测试套件（32 项）
+│   └── FlashLANTests.swift         # 单元测试套件（33 项）
 └── README.md                       # 项目说明文档
 ```
 

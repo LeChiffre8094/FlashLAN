@@ -358,4 +358,13 @@ final class FlashLANTests: XCTestCase {
         XCTAssertEqual(items?[1].status, "done")
         XCTAssertNil(WiFiHTTPParser.parseQueuePayload(Data("invalid".utf8)))
     }
+
+    func testWiFiServerURLAndCandidatePorts() {
+        XCTAssertEqual(WiFiHTTPParser.formatServerURL(ip: "192.168.2.229", port: 80), "http://192.168.2.229")
+        XCTAssertEqual(WiFiHTTPParser.formatServerURL(ip: "192.168.2.229", port: 8088), "http://192.168.2.229:8088")
+        let ports = WiFiHTTPParser.candidatePorts(preferred: 80)
+        XCTAssertEqual(ports.first, 80)
+        XCTAssertEqual(ports.dropFirst().first, 8088)
+        XCTAssertEqual(ports.count, 13)
+    }
 }
